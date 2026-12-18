@@ -1,0 +1,55 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Find .yyp project file
+        id: find
+        run: |
+          YYP_FILE=$(find . -name "*.yyp" -print -quit)
+          if [ -z "$YYP_FILE" ]; then
+            echo "Error: No .yyp file found! Convert your .gmx project to .yyp first."
+            exit 1
+          fi
+          echo "yyp=$YYP_FILE" >> $GITHUB_OUTPUT
+
+      - name: Setup GameMaker Igor
+        id: igor
+        uses: bscotch/igor-setup@v2
+        with:
+          access-key: ${{ secrets.GM_ACCESS_KEY }}
+          target-yyp: ${{ steps.find.outputs.yyp }}
+
+      - name: Export Xcode project via Igor
+        id: build
+        uses: bscotch/igor-build@v1
+        with:
+          user-dir: ${{ steps.igor.outputs.user-dir }}
+          yyp-path: ${{ steps.find.outputs.yyp }}
+          platform: ios
+
+      - name: Compile unsigned .app and package .ipa
+        run: |
+          cd "${{ steps.build.outputs.out-dir }}"
+          if ls *.xcworkspace 1> /dev/null 2>&1; then
+            xcodebuild -workspace *.xcworkspace -scheme "*" -sdk iphoneos -configuration Release build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO CONFIGURATION_BUILD_DIR="$PWD/out"
+          else
+            xcodebuild -project *.xcodeproj -scheme "*" -sdk iphoneos -configuration Release build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO CONFIGURATION_BUILD_DIR="$PWD/out"
+          fi
+          mkdir -p Payload
+          cp -r out/*.app Payload/
+          zip -r SonicTimeTwisted.ipa Payload
+
+      - name: Upload SonicTimeTwisted.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonicTimeTwisted-iOS
+          path: ${{ steps.build.outputs.out-dir }}/SonicTimeTwisted.ipa
